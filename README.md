@@ -31,26 +31,42 @@ The major version follows SvelteKit's major version.
     bun add sveltekit-proxy
     ```
 
-2. Import
+2. Forward a path in `src/hooks.server.ts`
 
     ```typescript
+    import type { Handle } from '@sveltejs/kit/hooks';
     import { handleProxy } from 'sveltekit-proxy';
+
+    const api = handleProxy({
+      target: 'https://api.example.com',
+      rewrite: (path) => path.replace('/api', ''), // /api/users → /users
+    });
+
+    export const handle: Handle = async ({ event, resolve }) => {
+      const { pathname } = event.url;
+
+      if (pathname === '/api' || pathname.startsWith('/api/')) {
+        return api({ event, resolve });
+      }
+
+      return resolve(event);
+    };
     ```
 
-3. Use it
+3. Use more options
 
     ```typescript
     // hooks.server.ts
     import type { Handle } from '@sveltejs/kit/hooks';
     import { handleProxy } from 'sveltekit-proxy';
 
-    const apiPath = '/api'
-
     export const handle: Handle = async ({ event, resolve }) => {
-      if (event.url.pathname.startsWith(apiPath)) {
+      const { pathname } = event.url;
+
+      if (pathname === '/api' || pathname.startsWith('/api/')) {
         return handleProxy({
           target: 'https://example.com',
-          rewrite: (path) => path.replace(apiPath, ''),
+          rewrite: (path) => path.replace('/api', ''),
           origin: 'https://your-app-domain.com',
           cookieDomain: false, // let cookies bind to your own domain
           timeout: 10_000,
@@ -86,7 +102,7 @@ The major version follows SvelteKit's major version.
 
   | Name  | Description  | Required | Default  |
   |---|---|---|---|
-  | `target`  | Target proxy URL  | Yes |   |
+  | `target`  | Target proxy URL. It may include a path, and requests that would leave that path get a `400`. | Yes |   |
   | `origin` | Your app's origin. Requests to another origin, or with a different `Origin` header, get a `403`. Requests without that header, such as from `curl`, still pass, so this does not replace authentication. Leave empty to allow all. | No  | `undefined` |
   | `rewrite` | Rewrite the `path` | No  | `undefined` |
   | `fetch` | Custom fetch function | No  | `undefined` |
@@ -98,9 +114,58 @@ The major version follows SvelteKit's major version.
   | `onResponse` | Callback after receiving the upstream response. Return a `Response` to send a modified version to the client, or return nothing to forward the original. Async-friendly. | No  | `undefined` |
   | `onError` | Callback when fetch fails or throws. Return a `Response` to recover with a fallback, return an `Error` to replace the thrown error, or return nothing to rethrow the original. Async-friendly. | No  | `undefined` |
 
-🪶 Notes
+## Examples
+
+### Login with redirects and cookies
+
+Pass the upstream redirect on to the browser, and let its cookies bind to your own domain:
+
+```typescript
+const auth = handleProxy({
+  target: 'https://auth.example.com',
+  redirect: 'manual',
+  cookieDomain: false,
+});
+```
+
+`Location` is not changed, so an absolute URL still points to the upstream server.
+
+### Server-Sent Events
+
+Streams need no extra setup. If nginx is in front of your app, turn off `proxy_buffering` for this path.
+
+```typescript
+const events = handleProxy({
+  target: 'https://events.example.com',
+  timeout: 5_000, // only covers the wait for the stream to start
+});
+```
+
+### More than one target
+
+```typescript
+const targets = {
+  '/api': handleProxy({ target: 'https://api.example.com', rewrite: (path) => path.replace('/api', '') }),
+  '/files': handleProxy({ target: 'https://files.example.com' }),
+};
+
+export const handle: Handle = async ({ event, resolve }) => {
+  const { pathname } = event.url;
+
+  for (const [prefix, proxy] of Object.entries(targets)) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+      return proxy({ event, resolve });
+    }
+  }
+
+  return resolve(event);
+};
+```
+
+## Notes
 
 - The function returns a valid SvelteKit Handle — you can compose it inside your main handle chain.
+- Requests always stay on the `target` host, whatever the path or `rewrite` result.
 - A rejected origin throws SvelteKit's `error(403)`, and a timeout throws `error(504)`. SvelteKit 3 passes expected errors like these to your `handleError` hook too.
 - Streaming responses work, including Server-Sent Events. `timeout` only covers the wait for the response to start.
 - WebSockets are not supported: SvelteKit's `handle` hook does not receive them. Route them to the target in nginx, Caddy or Cloudflare instead.

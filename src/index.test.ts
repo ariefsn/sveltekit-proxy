@@ -46,6 +46,117 @@ describe("handleProxy", () => {
     });
   });
 
+  describe("staying on the target", () => {
+    const strip = (p: string) => p.replace("/api", "");
+    const send = async (path: string, target = TARGET, rewrite: ((p: string) => string) | undefined = strip) => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target, rewrite, fetch: fakeFetch }), makeEvent(path));
+      return String(fakeFetch.mock.calls[0][0]);
+    };
+
+    it.each([
+      ["/api/users", "/users"],
+      ["/api/users?a=1&b=%20x", "/users?a=1&b=%20x"],
+      ["/api", "/"],
+      ["/api?q=1", "/?q=1"],
+      ["/api/a%2Fb", "/a%2Fb"],
+      ["/api/user@mail.example", "/user@mail.example"],
+    ])("forwards %s", async (path, expected) => {
+      expect(await send(path)).toBe(`${TARGET}${expected}`);
+    });
+
+    it.each([
+      ["/api@evil.example/x", "/@evil.example/x"],
+      ["/api:pass@evil.example/x", "/:pass@evil.example/x"],
+      ["/api.evil.example/x", "/.evil.example/x"],
+      ["/api:8080/x", "/:8080/x"],
+      ["/api//evil.example/x", "//evil.example/x"],
+      ["/apiary", "/ary"],
+    ])("cannot be sent to another host with %s", async (path, expected) => {
+      expect(await send(path)).toBe(`${TARGET}${expected}`);
+    });
+
+    it.each([
+      ["https://upstream.example/v1", "/api/users", "https://upstream.example/v1/users"],
+      ["https://upstream.example/v1/", "/api/users", "https://upstream.example/v1/users"],
+      ["https://upstream.example/v1", "/api", "https://upstream.example/v1"],
+      ["https://upstream.example/", "/api/users", "https://upstream.example/users"],
+      ["http://localhost:3000", "/api/users", "http://localhost:3000/users"],
+    ])("joins target %s and %s", async (target, path, expected) => {
+      expect(await send(path, target)).toBe(expected);
+    });
+
+    it("adds the slash when rewrite leaves it out", async () => {
+      expect(await send("/api/users", "https://upstream.example/v1/", () => "users")).toBe(
+        "https://upstream.example/v1/users",
+      );
+    });
+
+    it.each(["/api../admin", "/api..", "/api../v10/x"])("throws 400 when %s leaves the target's path", async (path) => {
+      const fakeFetch = fakeFetchOk();
+      const handle = handleProxy({ target: "https://upstream.example/v1", rewrite: strip, fetch: fakeFetch });
+
+      await expect(invoke(handle, makeEvent(path))).rejects.toSatisfy((err) => isHttpError(err, 400));
+      expect(fakeFetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("passing requests and responses through", () => {
+    it.each([200, 201, 404, 422, 500])("keeps status %i and calls onResponse, not onError", async (status) => {
+      const onResponse = vi.fn();
+      const onError = vi.fn();
+      const upstream = new Response("body", { status });
+      const handle = handleProxy({ target: TARGET, fetch: async () => upstream, onResponse, onError });
+
+      expect(await invoke(handle)).toBe(upstream);
+      expect(onResponse).toHaveBeenCalledOnce();
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it("keeps method, headers and body with every request option on", async () => {
+      const fakeFetch = fakeFetchOk();
+      const handle = handleProxy({
+        target: TARGET, fetch: fakeFetch, redirect: "manual", forwardedHeaders: true, timeout: 1000,
+      });
+      const init = { method: "PUT", body: "payload", headers: { authorization: "Bearer t" } };
+
+      await invoke(handle, makeEvent("/api", "https://app.example", init));
+
+      const sent = fakeFetch.mock.calls[0][1] as Request;
+      expect(sent.method).toBe("PUT");
+      expect(sent.headers.get("authorization")).toBe("Bearer t");
+      expect(sent.redirect).toBe("manual");
+      expect(await sent.text()).toBe("payload");
+    });
+
+    it("adds no X-Forwarded headers by default", async () => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target: TARGET, fetch: fakeFetch }));
+
+      expect([...(fakeFetch.mock.calls[0][1] as Request).headers.keys()]).toEqual([]);
+    });
+
+    it("streams chunks as they arrive", async () => {
+      let send!: (text: string) => void;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          send = (text) => controller.enqueue(new TextEncoder().encode(text));
+        },
+      });
+      const headers = { "content-type": "text/event-stream" };
+      const handle = handleProxy({ target: TARGET, fetch: async () => new Response(body, { headers }), timeout: 5 });
+
+      const reader = (await invoke(handle)).body!.getReader();
+      const read = async () => new TextDecoder().decode((await reader.read()).value);
+
+      send("data: 1\n\n");
+      expect(await read()).toBe("data: 1\n\n");
+      await new Promise((r) => setTimeout(r, 20)); // well past the timeout
+      send("data: 2\n\n");
+      expect(await read()).toBe("data: 2\n\n");
+    });
+  });
+
   describe("origin guard", () => {
     it("throws 403 when origin is set and does not match", async () => {
       const handle = handleProxy({
@@ -138,6 +249,21 @@ describe("handleProxy", () => {
       ]);
     });
 
+    it("keeps the domain by default", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: withCookies });
+
+      expect((await invoke(handle)).headers.getSetCookie()[0]).toBe("sid=1; Domain=upstream.example; Path=/");
+    });
+
+    it("matches Domain in any case, and only the attribute", async () => {
+      const headers = { "set-cookie": "domain=keep; Path=/; domain=.upstream.example; Secure" };
+      const handle = handleProxy({
+        target: TARGET, fetch: async () => new Response("ok", { headers }), cookieDomain: false,
+      });
+
+      expect((await invoke(handle)).headers.getSetCookie()).toEqual(["domain=keep; Path=/; Secure"]);
+    });
+
     it("removes the domain when false", async () => {
       const handle = handleProxy({ target: TARGET, fetch: withCookies, cookieDomain: false });
 
@@ -204,7 +330,9 @@ describe("handleProxy", () => {
     });
 
     it("rejects settings that would trust the client", async () => {
-      await expect(forwardedIp({ trustedProxies: 0 }, {})).rejects.toThrow("trustedProxies");
+      for (const trustedProxies of [0, -1, 1.5, NaN]) {
+        await expect(forwardedIp({ trustedProxies }, {})).rejects.toThrow("trustedProxies");
+      }
       await expect(forwardedIp({ ipHeader: "X-Forwarded-For" }, {})).rejects.toThrow("trustedProxies");
     });
   });
@@ -220,6 +348,35 @@ describe("handleProxy", () => {
       const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 5 });
 
       await expect(invoke(handle)).rejects.toSatisfy((err) => isHttpError(err, 504));
+    });
+
+    it("throws 504 even if a custom fetch ignores the abort signal", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: () => new Promise(() => {}), timeout: 5 });
+
+      await expect(invoke(handle)).rejects.toSatisfy((err) => isHttpError(err, 504));
+    });
+
+    it("throws the Error returned by onError instead of 504", async () => {
+      const replacement = new Error("too slow");
+      const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 5, onError: () => replacement });
+
+      await expect(invoke(handle)).rejects.toBe(replacement);
+    });
+
+    it("keeps other errors as they are", async () => {
+      const boom = new Error("connection refused");
+      const handle = handleProxy({ target: TARGET, fetch: async () => { throw boom; }, timeout: 1000 });
+
+      await expect(invoke(handle)).rejects.toBe(boom);
+    });
+
+    it("does not turn a client disconnect into a 504", async () => {
+      const client = new AbortController();
+      const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 1000 });
+      const pending = invoke(handle, makeEvent("/api", "https://app.example", { signal: client.signal }));
+      setTimeout(() => client.abort(), 5);
+
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     });
 
     it("lets onError recover from a timeout", async () => {

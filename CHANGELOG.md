@@ -4,7 +4,11 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [3.0.0] - 2026-12-26
 
-Support for SvelteKit 3, four new options, a stricter origin guard, and a fix for compressed responses.
+Support for SvelteKit 3, four new options, a stricter origin guard, a security fix, and a fix for compressed responses.
+
+### Security
+
+- A crafted path could send the request, including its cookies, to another host when `rewrite` returned a path without a leading slash. This affected the common `path.replace('/api', '')`: `/api@evil.example` went to `evil.example`. Requests now always stay on the `target` host, and inside its path if it has one. All earlier versions are affected.
 
 ### Breaking
 

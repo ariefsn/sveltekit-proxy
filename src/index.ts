@@ -41,6 +41,20 @@ export type TProxyHandleOptions = {
 
 export type TProxyHandle = (props: TProxyHandleOptions) => Handle;
 
+/** Join target and path, making sure the path can never change the host or leave the target's own path. */
+const buildUrl = (target: string, path: string, search: string) => {
+  const base = new URL(target);
+  const basePath = base.pathname.replace(/\/+$/, "");
+  // Without a slash in between, "https://example.com" + "@evil.example" points to evil.example
+  const separator = path === "" || path.startsWith("/") ? "" : "/";
+  const prefix = path === "" ? target : target.replace(/\/+$/, "");
+  const url = new URL(`${prefix}${separator}${path}${search}`);
+
+  const insideTarget = url.pathname === basePath || url.pathname.startsWith(`${basePath}/`);
+  if (url.origin !== base.origin || !insideTarget) error(400, "Bad Request.");
+  return url;
+};
+
 const getClientIp = (event: RequestEvent, options: boolean | TProxyForwardedHeaders) => {
   const { headers } = event.request;
   let ip: string | null | undefined;
@@ -120,8 +134,7 @@ export const handleProxy: TProxyHandle = ({
 
   // ✅ Cleanly build new target URL
   const strippedPath = rewrite ? rewrite(event.url.pathname) : event.url.pathname;
-  const urlPath = `${target}${strippedPath}${event.url.search}`;
-  const proxiedUrl = new URL(urlPath);
+  const proxiedUrl = buildUrl(target, strippedPath, event.url.search);
 
   // ✅ Overwrite any forwarded headers sent by the client, so they can't be faked
   let request = event.request;
@@ -144,17 +157,28 @@ export const handleProxy: TProxyHandle = ({
 
   try {
     let outgoing = request;
+    let timeoutReached: Promise<never> | undefined;
     if (timeout !== undefined) {
       const controller = new AbortController();
-      timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort(new DOMException(`No response within ${timeout} ms.`, "TimeoutError"));
-      }, timeout);
-      outgoing = new Request(request, { signal: AbortSignal.any([request.signal, controller.signal]) });
+      const timedRequest = new Request(request, {
+        signal: AbortSignal.any([request.signal, controller.signal]),
+      });
+      outgoing = timedRequest;
+      timeoutReached = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          const reason = new DOMException(`No response within ${timeout} ms.`, "TimeoutError");
+          controller.abort(reason);
+          // Reject here too, for a custom fetch that ignores the signal. Using timedRequest
+          // also keeps it in memory: signals derived from it are only weakly linked.
+          reject(timedRequest.signal.reason ?? reason);
+        }, timeout);
+      });
     }
 
     const start = performance.now();
-    const upstream = await finalFetch(proxiedUrl, outgoing);
+    const pending = finalFetch(proxiedUrl, outgoing);
+    const upstream = await (timeoutReached ? Promise.race([pending, timeoutReached]) : pending);
     const end = performance.now();
     // Stop the timer once the response starts, so long streams are not cut off
     clearTimeout(timer);
