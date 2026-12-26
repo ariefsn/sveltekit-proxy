@@ -1,3 +1,4 @@
+import { isHttpError } from "@sveltejs/kit";
 import { describe, expect, it, vi } from "vitest";
 import { handleProxy } from "./index";
 
@@ -52,9 +53,9 @@ describe("handleProxy", () => {
         fetch: vi.fn(),
       });
 
-      await expect(invoke(handle, makeEvent("/api", "https://evil.example"))).rejects.toMatchObject({
-        status: 403,
-      });
+      await expect(invoke(handle, makeEvent("/api", "https://evil.example"))).rejects.toSatisfy(
+        (err) => isHttpError(err, 403),
+      );
     });
 
     it("allows the request when origin matches", async () => {

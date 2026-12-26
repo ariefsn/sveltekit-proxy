@@ -4,6 +4,16 @@ A lightweight proxy utility for **SvelteKit** applications.
 Since the built-in [Vite server proxy](https://vitejs.dev/config/server-options#server-proxy) only works in **development mode**,  
 this package provides a simple way to proxy requests **in production** using SvelteKit's `hooks.server.ts`.
 
+## Compatibility
+
+The major version follows SvelteKit's major version.
+
+| SvelteKit | sveltekit-proxy | Install |
+|---|---|---|
+| 2.x | 2.x | `npm install sveltekit-proxy@2` |
+
+`@sveltejs/kit` is a peer dependency, so the package uses the copy your app already has.
+
 ## How to
 
 1. Install
@@ -66,8 +76,8 @@ this package provides a simple way to proxy requests **in production** using Sve
             //   status: 502, headers: { 'content-type': 'application/json' },
             // });
             // Or replace the thrown error (e.g., wrap with SvelteKit's error helper):
-            // import { error } from '@sveltejs/kit';
-            // return error(502, 'Upstream unavailable');
+            // import { error as httpError } from '@sveltejs/kit';
+            // httpError(502, 'Upstream unavailable'); // throws
           },
         })({ event, resolve });
       }
@@ -95,11 +105,14 @@ this package provides a simple way to proxy requests **in production** using Sve
 
 ## Development
 
+Requires [Bun](https://bun.sh) 1.5.0 or newer.
+
 ```shell
-yarn install
-yarn test          # run the vitest suite once
-yarn test:watch    # watch mode
-yarn build         # tsup → dist/
+bun install
+bun run typecheck     # tsc --noEmit
+bun run test          # run the vitest suite once (not `bun test`)
+bun run test:watch    # watch mode
+bun run build         # tsup → dist/
 ```
 
 ## Changelog

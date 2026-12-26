@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-26
+
+From this release on, the major version follows SvelteKit's, so 2.x is for SvelteKit 2.
+
+### Breaking
+
+- `@sveltejs/kit` is now a peer dependency (`^2.0.0`) instead of a regular dependency. SvelteKit apps already have it installed, so most projects need no change. The options and proxy behaviour are the same as in 1.1.0.
+
+### Fixed
+
+- The package no longer installs its own copy of `@sveltejs/kit` when the app uses a different version. With two copies, SvelteKit does not recognise the origin guard's `403` and responds with `500`.
+- README: the `onError` example shadowed SvelteKit's `error()` helper with the callback's `error` parameter.
+
+### Internal
+
+- Switched from Yarn to Bun, and added a `typecheck` script.
+
 ## [1.1.0] – 2026-04-28
 
 ### Added
@@ -41,4 +58,5 @@ This release is fully backward-compatible. Existing callbacks that return `void`
 
 - Initial release of `handleProxy` with `target`, `origin`, `rewrite`, `fetch`, `onRequest`, `onResponse`, and `onError` options.
 
+[2.0.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v1.0.3...v1.1.0
