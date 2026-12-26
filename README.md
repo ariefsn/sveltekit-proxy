@@ -92,7 +92,7 @@ The major version follows SvelteKit's major version.
   | `fetch` | Custom fetch function | No  | `undefined` |
   | `cookieDomain` | Replace the `Domain` of upstream `Set-Cookie` headers with this value, or remove it with `false`. | No  | `undefined` |
   | `redirect` | `'manual'` passes upstream redirects and their cookies on to the client, with `Location` unchanged. `'follow'` follows them on the server. | No  | `'follow'` |
-  | `forwardedHeaders` | Send `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` to the target. Values sent by the client are overwritten. | No  | `false` |
+  | `forwardedHeaders` | Send `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` to the target. Values sent by the client are overwritten. Behind another proxy, pass an object: see [Behind a proxy](#behind-a-proxy). | No  | `false` |
   | `timeout` | Milliseconds to wait for the target to start responding. After that `onError` is called, and the client gets a `504` unless it handles the error. | No  | `undefined` |
   | `onRequest` | Callback to modify the outgoing Request. Return a `Request` to forward the modified version, or return nothing to forward the original. Async-friendly. | No  | `undefined` |
   | `onResponse` | Callback after receiving the upstream response. Return a `Response` to send a modified version to the client, or return nothing to forward the original. Async-friendly. | No  | `undefined` |
@@ -102,8 +102,25 @@ The major version follows SvelteKit's major version.
 
 - The function returns a valid SvelteKit Handle — you can compose it inside your main handle chain.
 - A rejected origin throws SvelteKit's `error(403)`, and a timeout throws `error(504)`. SvelteKit 3 passes expected errors like these to your `handleError` hook too.
-- `X-Forwarded-For` uses SvelteKit's `getClientAddress()`. Behind another proxy, configure your adapter so it returns the real client address.
+- Streaming responses work, including Server-Sent Events. `timeout` only covers the wait for the response to start.
+- WebSockets are not supported: SvelteKit's `handle` hook does not receive them. Route them to the target in nginx, Caddy or Cloudflare instead.
 - Request objects are immutable; to modify headers or body, return a new Request instance inside onRequest.
+
+## Behind a proxy
+
+With `forwardedHeaders: true`, `X-Forwarded-For` is the address from SvelteKit's `getClientAddress()`. If your app runs behind nginx, Caddy or Cloudflare, that can be the proxy's address instead of the visitor's. Tell `handleProxy` where to find the real one:
+
+| In front of your app | Setting |
+|---|---|
+| Cloudflare | `forwardedHeaders: { ipHeader: 'cf-connecting-ip' }` |
+| nginx with `proxy_set_header X-Real-IP $remote_addr;` | `forwardedHeaders: { ipHeader: 'x-real-ip' }` |
+| nginx with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` | `forwardedHeaders: { trustedProxies: 1 }` |
+| Caddy `reverse_proxy` | `forwardedHeaders: { trustedProxies: 1 }` |
+
+`trustedProxies` is the number of proxies that add to `X-Forwarded-For`, counted from the right. If the header is missing, `getClientAddress()` is used.
+
+> [!WARNING]
+> Only use these settings if visitors cannot reach your app directly. Otherwise they can send the header themselves and fake their IP address.
 
 ## Development
 

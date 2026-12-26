@@ -173,6 +173,40 @@ describe("handleProxy", () => {
       expect(sent.method).toBe("POST");
       expect(await sent.text()).toBe("payload");
     });
+
+    const forwardedIp = async (
+      forwardedHeaders: Parameters<typeof handleProxy>[0]["forwardedHeaders"],
+      headers: Record<string, string>,
+    ) => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(
+        handleProxy({ target: TARGET, fetch: fakeFetch, forwardedHeaders }),
+        makeEvent("/api", "https://app.example", { headers }),
+      );
+      return (fakeFetch.mock.calls[0][1] as Request).headers.get("x-forwarded-for");
+    };
+
+    it("reads the client IP from ipHeader", async () => {
+      const headers = { "cf-connecting-ip": "198.51.100.1", "x-forwarded-for": "1.1.1.1" };
+      expect(await forwardedIp({ ipHeader: "CF-Connecting-IP" }, headers)).toBe("198.51.100.1");
+    });
+
+    it("counts trustedProxies from the right of X-Forwarded-For", async () => {
+      const headers = { "x-forwarded-for": "1.1.1.1, 198.51.100.1, 10.0.0.2" };
+      expect(await forwardedIp({ trustedProxies: 1 }, headers)).toBe("10.0.0.2");
+      expect(await forwardedIp({ trustedProxies: 2 }, headers)).toBe("198.51.100.1");
+    });
+
+    it("falls back to getClientAddress() when the header is missing or too short", async () => {
+      expect(await forwardedIp({ ipHeader: "x-real-ip" }, {})).toBe("203.0.113.7");
+      expect(await forwardedIp({ trustedProxies: 1 }, {})).toBe("203.0.113.7");
+      expect(await forwardedIp({ trustedProxies: 2 }, { "x-forwarded-for": "1.1.1.1" })).toBe("203.0.113.7");
+    });
+
+    it("rejects settings that would trust the client", async () => {
+      await expect(forwardedIp({ trustedProxies: 0 }, {})).rejects.toThrow("trustedProxies");
+      await expect(forwardedIp({ ipHeader: "X-Forwarded-For" }, {})).rejects.toThrow("trustedProxies");
+    });
   });
 
   describe("timeout", () => {

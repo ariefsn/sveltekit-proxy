@@ -15,7 +15,7 @@ Support for SvelteKit 3, four new options, a stricter origin guard, and a fix fo
 
 - `cookieDomain`: replace the `Domain` of upstream cookies, or remove it with `false`.
 - `redirect`: use `'manual'` to pass upstream redirects and their cookies on to the client.
-- `forwardedHeaders`: send `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` to the target.
+- `forwardedHeaders`: send `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` to the target. Behind nginx, Caddy or Cloudflare, use `{ ipHeader }` or `{ trustedProxies }` to send the visitor's real IP address.
 - `timeout`: stop waiting for a target that does not start responding, and answer with `504`.
 
 ### Fixed
