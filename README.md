@@ -115,6 +115,10 @@ bun run test:watch    # watch mode
 bun run build         # tsup → dist/
 ```
 
+## Contributing
+
+Contributions are welcome! See [CONTRIBUTING.md](https://github.com/ariefsn/sveltekit-proxy/blob/main/CONTRIBUTING.md) for setup, conventions and the checks to run before opening a pull request.
+
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md) on GitHub.

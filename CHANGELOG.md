@@ -18,6 +18,7 @@ From this release on, the major version follows SvelteKit's, so 2.x is for Svelt
 ### Internal
 
 - Switched from Yarn to Bun, and added a `typecheck` script.
+- Added GitHub Actions: checks on every pull request, and automatic npm publishing with provenance when the version changes on `main`.
 
 ## [1.1.0] – 2026-04-28
 
