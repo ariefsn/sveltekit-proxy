@@ -52,6 +52,8 @@ The major version follows SvelteKit's major version.
           target: 'https://example.com',
           rewrite: (path) => path.replace(apiPath, ''),
           origin: 'https://your-app-domain.com',
+          cookieDomain: false, // let cookies bind to your own domain
+          timeout: 10_000,
           onRequest: ({ request }) => {
             // Optionally modify the request before forwarding.
             // Return nothing to forward the original.
@@ -61,21 +63,7 @@ The major version follows SvelteKit's major version.
           },
           onResponse: ({ response, duration }) => {
             console.log(`[Proxy] ${response.status} in ${duration.toFixed(2)}ms`);
-
-            // Optionally rewrite the response. Common case: strip Domain=...
-            // from Set-Cookie so cookies bind to the proxy host, not upstream.
-            const cookies = response.headers.getSetCookie();
-            if (cookies.length === 0) return; // forward original
-            const headers = new Headers(response.headers);
-            headers.delete('set-cookie');
-            for (const c of cookies) {
-              headers.append('set-cookie', c.replace(/;\s*Domain=[^;]+/i, ''));
-            }
-            return new Response(response.body, {
-              status: response.status,
-              statusText: response.statusText,
-              headers,
-            });
+            // Return a new Response to change it, or nothing to forward the original.
           },
           onError: ({ error, request }) => {
             console.error('[Proxy Error]', error, request.url);
@@ -99,9 +87,13 @@ The major version follows SvelteKit's major version.
   | Name  | Description  | Required | Default  |
   |---|---|---|---|
   | `target`  | Target proxy URL  | Yes |   |
-  | `origin` | Set to avoid the abused proxy, only permitted if the origin is valid. Default `undefined` which will allow from all | No  | `undefined` |
+  | `origin` | Your app's origin. Requests to another origin, or with a different `Origin` header, get a `403`. Requests without that header, such as from `curl`, still pass, so this does not replace authentication. Leave empty to allow all. | No  | `undefined` |
   | `rewrite` | Rewrite the `path` | No  | `undefined` |
   | `fetch` | Custom fetch function | No  | `undefined` |
+  | `cookieDomain` | Replace the `Domain` of upstream `Set-Cookie` headers with this value, or remove it with `false`. | No  | `undefined` |
+  | `redirect` | `'manual'` passes upstream redirects and their cookies on to the client, with `Location` unchanged. `'follow'` follows them on the server. | No  | `'follow'` |
+  | `forwardedHeaders` | Send `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` to the target. Values sent by the client are overwritten. | No  | `false` |
+  | `timeout` | Milliseconds to wait for the target to start responding. After that `onError` is called, and the client gets a `504` unless it handles the error. | No  | `undefined` |
   | `onRequest` | Callback to modify the outgoing Request. Return a `Request` to forward the modified version, or return nothing to forward the original. Async-friendly. | No  | `undefined` |
   | `onResponse` | Callback after receiving the upstream response. Return a `Response` to send a modified version to the client, or return nothing to forward the original. Async-friendly. | No  | `undefined` |
   | `onError` | Callback when fetch fails or throws. Return a `Response` to recover with a fallback, return an `Error` to replace the thrown error, or return nothing to rethrow the original. Async-friendly. | No  | `undefined` |
@@ -109,7 +101,8 @@ The major version follows SvelteKit's major version.
 🪶 Notes
 
 - The function returns a valid SvelteKit Handle — you can compose it inside your main handle chain.
-- When `origin` does not match, the proxy throws SvelteKit's `error(403)`. SvelteKit 3 passes expected errors like this one to your `handleError` hook too.
+- A rejected origin throws SvelteKit's `error(403)`, and a timeout throws `error(504)`. SvelteKit 3 passes expected errors like these to your `handleError` hook too.
+- `X-Forwarded-For` uses SvelteKit's `getClientAddress()`. Behind another proxy, configure your adapter so it returns the real client address.
 - Request objects are immutable; to modify headers or body, return a new Request instance inside onRequest.
 
 ## Development

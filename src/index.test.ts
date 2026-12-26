@@ -6,10 +6,11 @@ const TARGET = "https://upstream.example";
 
 const fakeFetchOk = () => vi.fn<typeof fetch>(async () => new Response("ok"));
 
-function makeEvent(path = "/api/users", origin = "https://app.example") {
+function makeEvent(path = "/api/users", origin = "https://app.example", init: RequestInit = {}) {
   return {
     url: new URL(`${origin}${path}`),
-    request: new Request(`${origin}${path}`, { method: "GET" }),
+    request: new Request(`${origin}${path}`, { method: "GET", ...init }),
+    getClientAddress: () => "203.0.113.7",
   } as Parameters<ReturnType<typeof handleProxy>>[0]["event"];
 }
 
@@ -69,6 +70,140 @@ describe("handleProxy", () => {
       await invoke(handle);
 
       expect(fakeFetch).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("origin guard with an Origin header", () => {
+    const from = (value: string) => makeEvent("/api", "https://app.example", { headers: { origin: value } });
+
+    it.each(["https://evil.example", "null"])("throws 403 for %s", async (value) => {
+      const fakeFetch = fakeFetchOk();
+      const handle = handleProxy({ target: TARGET, origin: "https://app.example", fetch: fakeFetch });
+
+      await expect(invoke(handle, from(value))).rejects.toSatisfy((err) => isHttpError(err, 403));
+      expect(fakeFetch).not.toHaveBeenCalled();
+    });
+
+    it("allows the app's own origin", async () => {
+      const handle = handleProxy({ target: TARGET, origin: "https://app.example", fetch: fakeFetchOk() });
+
+      expect((await invoke(handle, from("https://app.example"))).status).toBe(200);
+    });
+
+    it("ignores the header when origin is not set", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: fakeFetchOk() });
+
+      expect((await invoke(handle, from("https://evil.example"))).status).toBe(200);
+    });
+  });
+
+  describe("compressed responses", () => {
+    const upstream = (encoding: string, body: BodyInit | null = "decoded") =>
+      new Response(body, { status: 201, headers: { "content-encoding": encoding, "content-length": "3", "x-keep": "1" } });
+
+    it.each(["gzip", "br", "deflate, gzip"])("drops the stale headers for %s", async (encoding) => {
+      const handle = handleProxy({ target: TARGET, fetch: async () => upstream(encoding) });
+
+      const result = await invoke(handle);
+
+      expect(result.headers.has("content-encoding")).toBe(false);
+      expect(result.headers.has("content-length")).toBe(false);
+      expect(result.headers.get("x-keep")).toBe("1");
+      expect(result.status).toBe(201);
+      expect(await result.text()).toBe("decoded");
+    });
+
+    it("keeps the headers for encodings fetch does not decode, and without a body", async () => {
+      for (const response of [upstream("custom"), upstream("gzip", null)]) {
+        const handle = handleProxy({ target: TARGET, fetch: async () => response });
+        expect(await invoke(handle)).toBe(response);
+      }
+    });
+  });
+
+  describe("cookieDomain", () => {
+    const withCookies = async () => {
+      const headers = new Headers();
+      headers.append("set-cookie", "sid=1; Domain=upstream.example; Path=/");
+      headers.append("set-cookie", "theme=dark; Path=/");
+      return new Response("ok", { headers });
+    };
+
+    it("replaces the domain, and leaves cookies without one alone", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: withCookies, cookieDomain: "app.example" });
+
+      expect((await invoke(handle)).headers.getSetCookie()).toEqual([
+        "sid=1; Domain=app.example; Path=/",
+        "theme=dark; Path=/",
+      ]);
+    });
+
+    it("removes the domain when false", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: withCookies, cookieDomain: false });
+
+      expect((await invoke(handle)).headers.getSetCookie()).toEqual(["sid=1; Path=/", "theme=dark; Path=/"]);
+    });
+  });
+
+  describe("redirect", () => {
+    it("sets the redirect mode of the outgoing request", async () => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target: TARGET, fetch: fakeFetch, redirect: "manual" }));
+
+      expect((fakeFetch.mock.calls[0][1] as Request).redirect).toBe("manual");
+    });
+  });
+
+  describe("forwardedHeaders", () => {
+    const spoofed = () =>
+      makeEvent("/api", "https://app.example", {
+        method: "POST",
+        body: "payload",
+        headers: { "x-forwarded-for": "1.1.1.1" },
+      });
+
+    it("overwrites the client's values and keeps method and body", async () => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target: TARGET, fetch: fakeFetch, forwardedHeaders: true }), spoofed());
+
+      const sent = fakeFetch.mock.calls[0][1] as Request;
+      expect(sent.headers.get("x-forwarded-for")).toBe("203.0.113.7");
+      expect(sent.headers.get("x-forwarded-host")).toBe("app.example");
+      expect(sent.headers.get("x-forwarded-proto")).toBe("https");
+      expect(sent.method).toBe("POST");
+      expect(await sent.text()).toBe("payload");
+    });
+  });
+
+  describe("timeout", () => {
+    const hangingFetch: typeof fetch = (_url, init) =>
+      new Promise((_, reject) => {
+        const { signal } = init as Request;
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+
+    it("throws 504 when the upstream does not respond in time", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 5 });
+
+      await expect(invoke(handle)).rejects.toSatisfy((err) => isHttpError(err, 504));
+    });
+
+    it("lets onError recover from a timeout", async () => {
+      const onError = vi.fn(() => new Response("fallback", { status: 503 }));
+      const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 5, onError });
+
+      expect((await invoke(handle)).status).toBe(503);
+      expect(onError).toHaveBeenCalledWith(
+        expect.objectContaining({ error: expect.objectContaining({ name: "TimeoutError" }) }),
+      );
+    });
+
+    it("does not abort once the response has started", async () => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target: TARGET, fetch: fakeFetch, timeout: 5 }));
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect((fakeFetch.mock.calls[0][1] as Request).signal.aborted).toBe(false);
     });
   });
 

@@ -4,11 +4,23 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [3.0.0] - 2026-12-26
 
-Support for SvelteKit 3. The options and proxy behaviour are the same as in 2.0.0.
+Support for SvelteKit 3, four new options, a stricter origin guard, and a fix for compressed responses.
 
 ### Breaking
 
 - Requires SvelteKit 3 (`@sveltejs/kit` `^3.0.0`) and Node.js 24 or newer. If you use SvelteKit 2, stay on `sveltekit-proxy@2`.
+- The `origin` option now also rejects requests whose `Origin` header differs from it. Before, it only checked the app's own URL. Requests without the header still pass, and nothing changes if you don't set `origin`.
+
+### Added
+
+- `cookieDomain`: replace the `Domain` of upstream cookies, or remove it with `false`.
+- `redirect`: use `'manual'` to pass upstream redirects and their cookies on to the client.
+- `forwardedHeaders`: send `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` to the target.
+- `timeout`: stop waiting for a target that does not start responding, and answer with `504`.
+
+### Fixed
+
+- Compressed responses could not be read by the client. `fetch` decompresses the body, but the proxy still sent the original `Content-Encoding` and `Content-Length`.
 
 ### Changed
 
@@ -16,7 +28,7 @@ Support for SvelteKit 3. The options and proxy behaviour are the same as in 2.0.
 
 ### Docs
 
-- SvelteKit 3 also passes expected errors to `handleError`, including the origin guard's `403`. The README now mentions this.
+- SvelteKit 3 also passes expected errors to `handleError`, including the proxy's `403` and `504`. The README now mentions this.
 
 ### Internal
 

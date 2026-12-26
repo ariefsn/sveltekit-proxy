@@ -8,10 +8,22 @@ export type TProxyOnResponseParams = TProxyOnRequestParams & { response: Respons
 export type TProxyOnErrorParams = { error: unknown, request: Request };
 
 export type TProxyHandleOptions = {
+  /** Base URL of the upstream server. */
   target: string;
+  /** Only allow requests to this origin. Requests with a different `Origin` header are rejected too. */
   origin?: string;
+  /** Rewrite the path before forwarding. */
   rewrite?: (path: string) => string;
+  /** Custom fetch function. */
   fetch?: typeof fetch;
+  /** Replace the `Domain` of upstream cookies with this one, or remove it with `false`. */
+  cookieDomain?: string | false;
+  /** `'manual'` passes upstream redirects on to the client instead of following them. */
+  redirect?: "follow" | "manual";
+  /** Send `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` to the upstream server. */
+  forwardedHeaders?: boolean;
+  /** Milliseconds to wait for the upstream server to start responding. */
+  timeout?: number;
   onRequest?: (params: TProxyOnRequestParams) => Request | void | Promise<Request | void>;
   onResponse?: (params: TProxyOnResponseParams) => Response | void | Promise<Response | void>;
   onError?: (params: TProxyOnErrorParams) => Response | Error | void | Promise<Response | Error | void>;
@@ -19,19 +31,62 @@ export type TProxyHandleOptions = {
 
 export type TProxyHandle = (props: TProxyHandleOptions) => Handle;
 
+/** Encodings that fetch decodes by itself. */
+const DECODED_ENCODINGS = new Set(["gzip", "x-gzip", "deflate", "br", "zstd"]);
+
+const isDecodedByFetch = (response: Response) => {
+  const encoding = response.headers.get("content-encoding");
+  if (!encoding || !response.body) return false;
+  return encoding.split(",").every((e) => DECODED_ENCODINGS.has(e.trim().toLowerCase()));
+};
+
+/** Fix the headers the client can't use as they are. Returns the same response if there are none. */
+const fixResponse = (response: Response, cookieDomain?: string | false) => {
+  const decoded = isDecodedByFetch(response);
+  const cookies = cookieDomain === undefined ? [] : response.headers.getSetCookie();
+  if (!decoded && cookies.length === 0) return response;
+
+  const headers = new Headers(response.headers);
+  if (decoded) {
+    // The body is no longer compressed, so these would make the client fail to read it
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+  }
+  if (cookies.length > 0) {
+    headers.delete("set-cookie");
+    for (const cookie of cookies) {
+      headers.append(
+        "set-cookie",
+        cookie.replace(/;\s*Domain=[^;]*/i, () => (cookieDomain ? `; Domain=${cookieDomain}` : "")),
+      );
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+};
+
 export const handleProxy: TProxyHandle = ({
   origin,
   target,
   rewrite,
-  fetch:
-  customFetch,
+  fetch: customFetch,
+  cookieDomain,
+  redirect,
+  forwardedHeaders,
+  timeout,
   onError,
   onResponse,
   onRequest,
 }) => async ({ event }) => {
   // ✅ Strict origin check (optional but safer)
-  if (origin && (event.url.origin !== origin)) {
-    throw error(403, "Request Forbidden.");
+  if (origin) {
+    const requestOrigin = event.request.headers.get("origin");
+    if (event.url.origin !== origin || (requestOrigin !== null && requestOrigin !== origin)) {
+      error(403, "Request Forbidden.");
+    }
   }
 
   // ✅ Cleanly build new target URL
@@ -39,23 +94,53 @@ export const handleProxy: TProxyHandle = ({
   const urlPath = `${target}${strippedPath}${event.url.search}`;
   const proxiedUrl = new URL(urlPath);
 
+  // ✅ Overwrite any forwarded headers sent by the client, so they can't be faked
+  let request = event.request;
+  if (forwardedHeaders) {
+    const headers = new Headers(request.headers);
+    headers.set("x-forwarded-for", event.getClientAddress());
+    headers.set("x-forwarded-host", event.url.host);
+    headers.set("x-forwarded-proto", event.url.protocol.slice(0, -1));
+    request = new Request(request, { headers });
+  }
+
   // ✅ Create proxied request and call onRequest callback if provided
-  const newRequest = (await onRequest?.({ request: event.request })) ?? event.request;
+  request = (await onRequest?.({ request })) ?? request;
+  if (redirect) request = new Request(request, { redirect });
 
   const finalFetch = customFetch || fetch;
 
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
   try {
+    let outgoing = request;
+    if (timeout !== undefined) {
+      const controller = new AbortController();
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort(new DOMException(`No response within ${timeout} ms.`, "TimeoutError"));
+      }, timeout);
+      outgoing = new Request(request, { signal: AbortSignal.any([request.signal, controller.signal]) });
+    }
+
     const start = performance.now();
-    const response = await finalFetch(proxiedUrl, newRequest);
+    const upstream = await finalFetch(proxiedUrl, outgoing);
     const end = performance.now();
+    // Stop the timer once the response starts, so long streams are not cut off
+    clearTimeout(timer);
     const duration = end - start;
+    const response = fixResponse(upstream, cookieDomain);
     // ✅ Call onResponse callback; if it returns a Response, send that instead
-    const maybeResponse = await onResponse?.({ response, request: newRequest, duration });
+    const maybeResponse = await onResponse?.({ response, request, duration });
     return maybeResponse ?? response;
   } catch (err) {
+    clearTimeout(timer);
     // ✅ Call onError callback; Response recovers, Error replaces, void rethrows
-    const handled = await onError?.({ error: err, request: newRequest });
+    const handled = await onError?.({ error: err, request });
     if (handled instanceof Response) return handled;
-    throw handled instanceof Error ? handled : err;
+    if (handled instanceof Error) throw handled;
+    if (timedOut) error(504, "Upstream timed out.");
+    throw err;
   }
 }
