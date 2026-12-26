@@ -14,6 +14,7 @@ The major version follows SvelteKit's major version.
 
 | SvelteKit | sveltekit-proxy | Install |
 |---|---|---|
+| 3.x | 3.x (Node 24+) | `npm install sveltekit-proxy@3` |
 | 2.x | 2.x | `npm install sveltekit-proxy@2` |
 
 `@sveltejs/kit` is a peer dependency, so the package uses the copy your app already has.
@@ -40,6 +41,9 @@ The major version follows SvelteKit's major version.
 
     ```typescript
     // hooks.server.ts
+    import type { Handle } from '@sveltejs/kit/hooks';
+    import { handleProxy } from 'sveltekit-proxy';
+
     const apiPath = '/api'
 
     export const handle: Handle = async ({ event, resolve }) => {
@@ -105,6 +109,7 @@ The major version follows SvelteKit's major version.
 🪶 Notes
 
 - The function returns a valid SvelteKit Handle — you can compose it inside your main handle chain.
+- When `origin` does not match, the proxy throws SvelteKit's `error(403)`. SvelteKit 3 passes expected errors like this one to your `handleError` hook too.
 - Request objects are immutable; to modify headers or body, return a new Request instance inside onRequest.
 
 ## Development

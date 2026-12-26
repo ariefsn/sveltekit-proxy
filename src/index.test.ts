@@ -13,7 +13,7 @@ function makeEvent(path = "/api/users", origin = "https://app.example") {
   } as Parameters<ReturnType<typeof handleProxy>>[0]["event"];
 }
 
-const noopResolve = (() => new Response()) as Parameters<ReturnType<typeof handleProxy>>[0]["resolve"];
+const noopResolve = (async () => new Response()) as Parameters<ReturnType<typeof handleProxy>>[0]["resolve"];
 
 function invoke(handle: ReturnType<typeof handleProxy>, event = makeEvent()) {
   return handle({ event, resolve: noopResolve });

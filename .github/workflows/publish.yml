@@ -59,7 +59,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # Required for npm provenance attestation (see --provenance below).
+      # Lets npm verify this workflow (trusted publishing, no token needed) and sign
+      # the provenance attestation. The trusted publisher is set up on npmjs.com.
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +71,6 @@ jobs:
         with:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
-          always-auth: true
 
       - run: bun install --frozen-lockfile
 
@@ -82,7 +82,6 @@ jobs:
 
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           NAME=$(node -p "require('./package.json').name")

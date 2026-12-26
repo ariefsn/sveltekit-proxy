@@ -1,6 +1,6 @@
 {
   "name": "sveltekit-proxy",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Proxy helper for SvelteKit, use inside the server hooks.",
   "type": "module",
   "main": "./dist/index.js",
@@ -35,17 +35,20 @@
     "url": "https://github.com/ariefsn/sveltekit-proxy/issues"
   },
   "homepage": "https://github.com/ariefsn/sveltekit-proxy#readme",
+  "engines": {
+    "node": ">=24"
+  },
   "peerDependencies": {
-    "@sveltejs/kit": "^2.0.0"
+    "@sveltejs/kit": "^3.0.0"
   },
   "devDependencies": {
-    "@sveltejs/kit": "^2.70.4",
+    "@sveltejs/kit": "^3.7.0",
     "@sveltejs/vite-plugin-svelte": "^7.0.0",
-    "svelte": "^5.0.0",
+    "svelte": "^5.57.1",
     "ts-node": "^10.9.2",
-    "tsup": "^8.2.3",
-    "typescript": "^5.5.4",
-    "vite": "^8.0.0",
+    "tsup": "^9.0.0",
+    "typescript": "^6.0.0",
+    "vite": "^8.0.12",
     "vitest": "^4.1.5"
   }
 }

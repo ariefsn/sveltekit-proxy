@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-26
+
+Support for SvelteKit 3. The options and proxy behaviour are the same as in 2.0.0.
+
+### Breaking
+
+- Requires SvelteKit 3 (`@sveltejs/kit` `^3.0.0`) and Node.js 24 or newer. If you use SvelteKit 2, stay on `sveltekit-proxy@2`.
+
+### Changed
+
+- The `Handle` type now comes from `@sveltejs/kit/hooks`, where SvelteKit 3 moved it.
+
+### Docs
+
+- SvelteKit 3 also passes expected errors to `handleError`, including the origin guard's `403`. The README now mentions this.
+
+### Internal
+
+- Updated to TypeScript 6 and tsup 9. Releases are published through npm trusted publishing, without a token.
+
 ## [2.0.0] - 2026-12-26
 
 From this release on, the major version follows SvelteKit's, so 2.x is for SvelteKit 2.
@@ -59,5 +79,6 @@ This release is fully backward-compatible. Existing callbacks that return `void`
 
 - Initial release of `handleProxy` with `target`, `origin`, `rewrite`, `fetch`, `onRequest`, `onResponse`, and `onError` options.
 
+[3.0.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v1.0.3...v1.1.0

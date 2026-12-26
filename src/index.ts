@@ -1,4 +1,5 @@
-import { error, Handle } from "@sveltejs/kit";
+import { error } from "@sveltejs/kit";
+import type { Handle } from "@sveltejs/kit/hooks";
 
 export type TProxyOnRequestParams = { request: Request };
 
