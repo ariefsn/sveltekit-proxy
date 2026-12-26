@@ -1,0 +1,44 @@
+<!--
+  Source for og-image.png, the social preview card.
+  Regenerate with:
+    rsvg-convert -w 1200 -h 630 assets/og-image.svg -o assets/og-image.png
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2a1712"/>
+      <stop offset="100%" stop-color="#120d0f"/>
+    </linearGradient>
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f1ebe8"/>
+      <stop offset="100%" stop-color="#fb9a6a"/>
+    </linearGradient>
+    <linearGradient id="markGrad" gradientUnits="userSpaceOnUse" x1="45" y1="50" x2="155" y2="140">
+      <stop offset="0%" stop-color="#fdba8c"/>
+      <stop offset="100%" stop-color="#f04a12"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bgGrad)"/>
+  <g transform="translate(90 175) scale(1.4)">
+    <circle cx="100" cy="100" r="96" fill="url(#bgGrad)" stroke="#7a3a22" stroke-width="2"/>
+    <circle cx="100" cy="100" r="88" fill="none" stroke="#5a2b1b" stroke-width="1" stroke-dasharray="4 6"/>
+    <!-- A request enters, passes through the proxy node, and leaves -->
+    <g filter="url(#glow)" transform="translate(0 0)" fill="none" stroke="url(#markGrad)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M48 66 H76 C92 66 100 78 100 100 C100 122 108 134 124 134 H148"/>
+      <path d="M136 120 L150 134 L136 148"/>
+      <circle cx="100" cy="100" r="17" fill="#1d1213" stroke-width="8"/>
+      <circle cx="100" cy="100" r="5" fill="#fdba8c" stroke="none"/>
+    </g>
+  </g>
+  <text x="440" y="290" font-family="'Fira Code','DejaVu Sans Mono','Courier New',monospace" font-size="70" font-weight="700" fill="url(#textGrad)" letter-spacing="-1">sveltekit-proxy</text>
+  <text x="442" y="345" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="27" fill="#b8a8a2">Production-ready proxy for SvelteKit hooks</text>
+  <text x="442" y="405" font-family="'Fira Code','DejaVu Sans Mono','Courier New',monospace" font-size="18" fill="#c27a5b">Rewrite · Origin guard · Callbacks · Fully typed</text>
+  <rect x="442" y="432" width="120" height="4" rx="2" fill="#f9733c"/>
+</svg>

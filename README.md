@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="https://raw.githubusercontent.com/ariefsn/sveltekit-proxy/main/assets/logo.svg" alt="sveltekit-proxy logo" width="140" height="140" />
+</div>
+
 # SvelteKit Proxy
 
 A lightweight proxy utility for **SvelteKit** applications.  
