@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-28
+
+A security fix and a fix for compressed responses, both backported from 3.0.0. Upgrading is recommended for everyone on SvelteKit 2.
+
+### Security
+
+- A crafted path could send the request, including its cookies, to another host when `rewrite` returned a path without a leading slash. This affected the common `path.replace('/api', '')`: `/api@evil.example` went to `evil.example`. Requests now always stay on the `target` host. All earlier versions are affected.
+- If `target` has a path, such as `https://example.com/v1`, requests that would leave it now get a `400`.
+
+### Fixed
+
+- Compressed responses could not be read by the client. `fetch` decompresses the body, but the proxy still sent the original `Content-Encoding` and `Content-Length`.
+- A `target` that ends with a slash no longer produces a double slash in the forwarded URL.
+
+### Docs
+
+- README: the example now matches only `/api` and paths under `/api/`, not paths such as `/apiary`.
+
+### Internal
+
+- 2.x is released from the `v2` branch under the npm tag `version-2`, so `latest` stays on 3.x.
+
 ## [2.0.0] - 2026-12-26
 
 From this release on, the major version follows SvelteKit's, so 2.x is for SvelteKit 2.
@@ -59,5 +81,6 @@ This release is fully backward-compatible. Existing callbacks that return `void`
 
 - Initial release of `handleProxy` with `target`, `origin`, `rewrite`, `fetch`, `onRequest`, `onResponse`, and `onError` options.
 
+[2.0.1]: https://github.com/ariefsn/sveltekit-proxy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v1.0.3...v1.1.0

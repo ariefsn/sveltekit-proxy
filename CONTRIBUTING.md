@@ -30,13 +30,18 @@ CI runs the same three checks on every pull request.
 
 ## Pull requests
 
-- Open the pull request against `main`, and keep it to one topic.
+- Open the pull request against `main`, or against `v2` if it only concerns 2.x, and keep it to one topic.
 - Add a test that fails without your change when you fix a bug.
 - Use [Conventional Commits](https://www.conventionalcommits.org), for example `fix: keep the query string when rewriting`.
 - Leave the version in `package.json` alone. Maintainers bump it at release time.
 
-## Releasing (maintainers)
+## Releasing 2.x (maintainers)
+
+2.x is released from the `v2` branch by pushing a tag. Pushing the branch alone publishes nothing.
 
 1. Bump `version` in `package.json`.
-2. Add a dated section to `CHANGELOG.md`: `## [x.y.z] - YYYY-MM-DD`.
-3. Merge to `main`. The [publish workflow](.github/workflows/publish.yml) publishes to npm, then creates the tag and the GitHub Release from that section. A version that already has a tag is skipped.
+2. Add a dated section to `CHANGELOG.md`: `## [2.x.y] - YYYY-MM-DD`.
+3. Push `v2` and wait for CI to pass.
+4. Tag that commit and push the tag: `git tag v2.x.y && git push origin v2.x.y`.
+
+The [publish workflow](.github/workflows/publish.yml) publishes to npm under the tag `version-2`, then creates the GitHub Release from the changelog section. `latest` stays on the newest major version, on npm and on GitHub.

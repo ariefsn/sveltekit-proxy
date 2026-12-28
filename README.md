@@ -10,10 +10,11 @@ this package provides a simple way to proxy requests **in production** using Sve
 
 ## Compatibility
 
-The major version follows SvelteKit's major version.
+The major version follows SvelteKit's major version. This is the documentation for 2.x.
 
 | SvelteKit | sveltekit-proxy | Install |
 |---|---|---|
+| 3.x | [3.x](https://github.com/ariefsn/sveltekit-proxy#readme) | `npm install sveltekit-proxy@3` |
 | 2.x | 2.x | `npm install sveltekit-proxy@2` |
 
 `@sveltejs/kit` is a peer dependency, so the package uses the copy your app already has.
@@ -23,11 +24,11 @@ The major version follows SvelteKit's major version.
 1. Install
 
     ```shell
-    npm install sveltekit-proxy
+    npm install sveltekit-proxy@2
     # or
-    yarn add sveltekit-proxy
+    yarn add sveltekit-proxy@2
     # or
-    bun add sveltekit-proxy
+    bun add sveltekit-proxy@2
     ```
 
 2. Import
@@ -43,7 +44,9 @@ The major version follows SvelteKit's major version.
     const apiPath = '/api'
 
     export const handle: Handle = async ({ event, resolve }) => {
-      if (event.url.pathname.startsWith(apiPath)) {
+      const { pathname } = event.url;
+
+      if (pathname === apiPath || pathname.startsWith(`${apiPath}/`)) {
         return handleProxy({
           target: 'https://example.com',
           rewrite: (path) => path.replace(apiPath, ''),
@@ -94,7 +97,7 @@ The major version follows SvelteKit's major version.
 
   | Name  | Description  | Required | Default  |
   |---|---|---|---|
-  | `target`  | Target proxy URL  | Yes |   |
+  | `target`  | Target proxy URL. It may include a path, and requests that would leave that path get a `400`. | Yes |   |
   | `origin` | Set to avoid the abused proxy, only permitted if the origin is valid. Default `undefined` which will allow from all | No  | `undefined` |
   | `rewrite` | Rewrite the `path` | No  | `undefined` |
   | `fetch` | Custom fetch function | No  | `undefined` |
@@ -125,7 +128,7 @@ Contributions are welcome! See [CONTRIBUTING.md](https://github.com/ariefsn/svel
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) on GitHub.
+See [CHANGELOG.md](https://github.com/ariefsn/sveltekit-proxy/blob/v2/CHANGELOG.md) on GitHub.
 
 🧱 License
 

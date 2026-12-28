@@ -1,6 +1,6 @@
 {
   "name": "sveltekit-proxy",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Proxy helper for SvelteKit, use inside the server hooks.",
   "type": "module",
   "main": "./dist/index.js",
@@ -9,6 +9,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "tag": "version-2"
+  },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",

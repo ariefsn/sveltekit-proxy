@@ -1,17 +1,20 @@
 name: Publish
 
-# Automatic release on every merge to main that bumps "version" in package.json:
-#   check → publish to npm → create the GitHub Release v<version>
-# If the tag v<version> already exists, nothing happens.
+# Release of 2.x, started by pushing a tag v2.x.y on the v2 branch:
+#   check → publish to npm → create the GitHub Release
+#
+# 3.x is released from main. Nothing here may move "latest" away from it, neither on npm
+# (hence the tag version-2) nor on GitHub (hence --latest=false).
+#
+# The tag is pushed by hand because GITHUB_TOKEN may not create one on a commit whose
+# workflow files differ from main.
 #
 # npm goes first, so a release never points at a version that cannot be installed.
 # If a job fails, use "Re-run failed jobs": a version already on npm is skipped.
 
 on:
   push:
-    branches: [main]
-    paths: [package.json]
-  workflow_dispatch:
+    tags: ['v2.*']
 
 permissions:
   contents: read
@@ -22,27 +25,30 @@ concurrency:
 
 jobs:
   version:
-    # Manual runs can be started from any branch; only main may publish.
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
-      run: ${{ steps.version.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history, so the tags are available.
+          # Full history, so the v2 branch is available.
           fetch-depth: 0
 
       - name: Check version
         id: version
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
-            echo "Version $VERSION is already released, nothing to do."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION in package.json"
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^2\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Only 2.x.y may be released from here, not $VERSION"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/v2; then
+            echo "::error::The tagged commit is not on the v2 branch"
+            exit 1
           fi
           # The release notes come from this section, so it must exist and be dated.
           ESCAPED="${VERSION//./\\.}"
@@ -50,16 +56,16 @@ jobs:
             echo "::error::CHANGELOG.md needs a dated section: ## [$VERSION] - YYYY-MM-DD"
             exit 1
           fi
-          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   npm:
     name: Publish to npm
     needs: version
-    if: needs.version.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # Required for npm provenance attestation (see --provenance below).
+      # Lets npm verify this workflow (trusted publishing, no token needed) and sign
+      # the provenance attestation. The trusted publisher is set up on npmjs.com.
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +76,6 @@ jobs:
         with:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
-          always-auth: true
 
       - run: bun install --frozen-lockfile
 
@@ -82,7 +87,6 @@ jobs:
 
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           NAME=$(node -p "require('./package.json').name")
@@ -90,7 +94,19 @@ jobs:
             echo "$NAME@$VERSION is already on npm, skipping."
             exit 0
           fi
-          npm publish --access public --provenance
+          npm publish --access public --provenance --tag version-2
+
+      - name: Check that latest did not move to 2.x
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          LATEST=$(npm view "$NAME" dist-tags.latest)
+          echo "latest is $LATEST"
+          case "$LATEST" in
+            '' | 2.*)
+              echo "::error::Expected latest to be 3.x or newer, got '$LATEST'"
+              exit 1
+              ;;
+          esac
 
   release:
     name: Create GitHub Release
@@ -112,7 +128,8 @@ jobs:
             on && /^## \[/ { exit }
             on { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" \
-            --title "v$VERSION" \
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            --target "$GITHUB_SHA"
+            --verify-tag \
+            --latest=false

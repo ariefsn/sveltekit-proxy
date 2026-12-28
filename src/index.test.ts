@@ -45,6 +45,61 @@ describe("handleProxy", () => {
     });
   });
 
+  describe("staying on the target", () => {
+    const strip = (p: string) => p.replace("/api", "");
+    const send = async (path: string, target = TARGET, rewrite: ((p: string) => string) | undefined = strip) => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target, rewrite, fetch: fakeFetch }), makeEvent(path));
+      return String(fakeFetch.mock.calls[0][0]);
+    };
+
+    it.each([
+      ["/api/users", "/users"],
+      ["/api/users?a=1&b=%20x", "/users?a=1&b=%20x"],
+      ["/api", "/"],
+      ["/api?q=1", "/?q=1"],
+      ["/api/a%2Fb", "/a%2Fb"],
+      ["/api/user@mail.example", "/user@mail.example"],
+    ])("forwards %s", async (path, expected) => {
+      expect(await send(path)).toBe(`${TARGET}${expected}`);
+    });
+
+    it.each([
+      ["/api@evil.example/x", "/@evil.example/x"],
+      ["/api:pass@evil.example/x", "/:pass@evil.example/x"],
+      ["/api.evil.example/x", "/.evil.example/x"],
+      ["/api:8080/x", "/:8080/x"],
+      ["/api//evil.example/x", "//evil.example/x"],
+      ["/apiary", "/ary"],
+    ])("cannot be sent to another host with %s", async (path, expected) => {
+      expect(await send(path)).toBe(`${TARGET}${expected}`);
+    });
+
+    it.each([
+      ["https://upstream.example/v1", "/api/users", "https://upstream.example/v1/users"],
+      ["https://upstream.example/v1/", "/api/users", "https://upstream.example/v1/users"],
+      ["https://upstream.example/v1", "/api", "https://upstream.example/v1"],
+      ["https://upstream.example/", "/api/users", "https://upstream.example/users"],
+      ["http://localhost:3000", "/api/users", "http://localhost:3000/users"],
+    ])("joins target %s and %s", async (target, path, expected) => {
+      expect(await send(path, target)).toBe(expected);
+    });
+
+    it("adds the slash when rewrite leaves it out", async () => {
+      expect(await send("/api/users", "https://upstream.example/v1/", () => "users")).toBe(
+        "https://upstream.example/v1/users",
+      );
+    });
+
+    it.each(["/api../admin", "/api..", "/api../v10/x"])("throws 400 when %s leaves the target's path", async (path) => {
+      const fakeFetch = fakeFetchOk();
+      const handle = handleProxy({ target: "https://upstream.example/v1", rewrite: strip, fetch: fakeFetch });
+
+      await expect(invoke(handle, makeEvent(path))).rejects.toSatisfy((err) => isHttpError(err, 400));
+      expect(fakeFetch).not.toHaveBeenCalled();
+    });
+  });
+
   describe("origin guard", () => {
     it("throws 403 when origin is set and does not match", async () => {
       const handle = handleProxy({
@@ -69,6 +124,30 @@ describe("handleProxy", () => {
       await invoke(handle);
 
       expect(fakeFetch).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("compressed responses", () => {
+    const upstream = (encoding: string, body: BodyInit | null = "decoded") =>
+      new Response(body, { status: 201, headers: { "content-encoding": encoding, "content-length": "3", "x-keep": "1" } });
+
+    it.each(["gzip", "br", "deflate, gzip"])("drops the stale headers for %s", async (encoding) => {
+      const handle = handleProxy({ target: TARGET, fetch: async () => upstream(encoding) });
+
+      const result = await invoke(handle);
+
+      expect(result.headers.has("content-encoding")).toBe(false);
+      expect(result.headers.has("content-length")).toBe(false);
+      expect(result.headers.get("x-keep")).toBe("1");
+      expect(result.status).toBe(201);
+      expect(await result.text()).toBe("decoded");
+    });
+
+    it("keeps the headers for encodings fetch does not decode, and without a body", async () => {
+      for (const response of [upstream("custom"), upstream("gzip", null)]) {
+        const handle = handleProxy({ target: TARGET, fetch: async () => response });
+        expect(await invoke(handle)).toBe(response);
+      }
     });
   });
 
