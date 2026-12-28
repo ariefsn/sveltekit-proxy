@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-28
+
+Four new options from 3.0.0, now for SvelteKit 2. Nothing changes if you don't use them.
+
+### Added
+
+- `cookieDomain`: replace the `Domain` of upstream cookies, or remove it with `false`.
+- `redirect`: use `'manual'` to pass upstream redirects and their cookies on to the client.
+- `forwardedHeaders`: send `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` to the target. Behind nginx, Caddy or Cloudflare, use `{ ipHeader }` or `{ trustedProxies }` to send the visitor's real IP address.
+- `timeout`: stop waiting for a target that does not start responding, and answer with `504`. Requires Node.js 18.17+ or 20.3+.
+
+### Docs
+
+- README: added examples for redirects and cookies, Server-Sent Events, more than one target, and running behind a proxy.
+- README: `origin` is compared with the app's own URL, not with the `Origin` header. The stricter check in 3.0.0 is a breaking change, so it is not part of 2.x.
+
 ## [2.0.1] - 2026-12-28
 
 A security fix and a fix for compressed responses, both backported from 3.0.0. Upgrading is recommended for everyone on SvelteKit 2.
@@ -81,6 +97,7 @@ This release is fully backward-compatible. Existing callbacks that return `void`
 
 - Initial release of `handleProxy` with `target`, `origin`, `rewrite`, `fetch`, `onRequest`, `onResponse`, and `onError` options.
 
+[2.1.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/ariefsn/sveltekit-proxy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/ariefsn/sveltekit-proxy/compare/v1.0.3...v1.1.0

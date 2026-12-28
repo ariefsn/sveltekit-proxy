@@ -6,14 +6,15 @@ const TARGET = "https://upstream.example";
 
 const fakeFetchOk = () => vi.fn<typeof fetch>(async () => new Response("ok"));
 
-function makeEvent(path = "/api/users", origin = "https://app.example") {
+function makeEvent(path = "/api/users", origin = "https://app.example", init: RequestInit = {}) {
   return {
     url: new URL(`${origin}${path}`),
-    request: new Request(`${origin}${path}`, { method: "GET" }),
+    request: new Request(`${origin}${path}`, { method: "GET", ...init }),
+    getClientAddress: () => "203.0.113.7",
   } as Parameters<ReturnType<typeof handleProxy>>[0]["event"];
 }
 
-const noopResolve = (() => new Response()) as Parameters<ReturnType<typeof handleProxy>>[0]["resolve"];
+const noopResolve = (async () => new Response()) as Parameters<ReturnType<typeof handleProxy>>[0]["resolve"];
 
 function invoke(handle: ReturnType<typeof handleProxy>, event = makeEvent()) {
   return handle({ event, resolve: noopResolve });
@@ -100,6 +101,62 @@ describe("handleProxy", () => {
     });
   });
 
+  describe("passing requests and responses through", () => {
+    it.each([200, 201, 404, 422, 500])("keeps status %i and calls onResponse, not onError", async (status) => {
+      const onResponse = vi.fn();
+      const onError = vi.fn();
+      const upstream = new Response("body", { status });
+      const handle = handleProxy({ target: TARGET, fetch: async () => upstream, onResponse, onError });
+
+      expect(await invoke(handle)).toBe(upstream);
+      expect(onResponse).toHaveBeenCalledOnce();
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it("keeps method, headers and body with every request option on", async () => {
+      const fakeFetch = fakeFetchOk();
+      const handle = handleProxy({
+        target: TARGET, fetch: fakeFetch, redirect: "manual", forwardedHeaders: true, timeout: 1000,
+      });
+      const init = { method: "PUT", body: "payload", headers: { authorization: "Bearer t" } };
+
+      await invoke(handle, makeEvent("/api", "https://app.example", init));
+
+      const sent = fakeFetch.mock.calls[0][1] as Request;
+      expect(sent.method).toBe("PUT");
+      expect(sent.headers.get("authorization")).toBe("Bearer t");
+      expect(sent.redirect).toBe("manual");
+      expect(await sent.text()).toBe("payload");
+    });
+
+    it("adds no X-Forwarded headers by default", async () => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target: TARGET, fetch: fakeFetch }));
+
+      expect([...(fakeFetch.mock.calls[0][1] as Request).headers.keys()]).toEqual([]);
+    });
+
+    it("streams chunks as they arrive", async () => {
+      let send!: (text: string) => void;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          send = (text) => controller.enqueue(new TextEncoder().encode(text));
+        },
+      });
+      const headers = { "content-type": "text/event-stream" };
+      const handle = handleProxy({ target: TARGET, fetch: async () => new Response(body, { headers }), timeout: 5 });
+
+      const reader = (await invoke(handle)).body!.getReader();
+      const read = async () => new TextDecoder().decode((await reader.read()).value);
+
+      send("data: 1\n\n");
+      expect(await read()).toBe("data: 1\n\n");
+      await new Promise((r) => setTimeout(r, 20)); // well past the timeout
+      send("data: 2\n\n");
+      expect(await read()).toBe("data: 2\n\n");
+    });
+  });
+
   describe("origin guard", () => {
     it("throws 403 when origin is set and does not match", async () => {
       const handle = handleProxy({
@@ -127,6 +184,14 @@ describe("handleProxy", () => {
     });
   });
 
+  // 3.x rejects these; starting to do so in 2.x would break existing apps
+  it("does not check the Origin header", async () => {
+    const handle = handleProxy({ target: TARGET, origin: "https://app.example", fetch: fakeFetchOk() });
+    const event = makeEvent("/api", "https://app.example", { headers: { origin: "https://other.example" } });
+
+    expect((await invoke(handle, event)).status).toBe(200);
+  });
+
   describe("compressed responses", () => {
     const upstream = (encoding: string, body: BodyInit | null = "decoded") =>
       new Response(body, { status: 201, headers: { "content-encoding": encoding, "content-length": "3", "x-keep": "1" } });
@@ -148,6 +213,172 @@ describe("handleProxy", () => {
         const handle = handleProxy({ target: TARGET, fetch: async () => response });
         expect(await invoke(handle)).toBe(response);
       }
+    });
+  });
+
+  describe("cookieDomain", () => {
+    const withCookies = async () => {
+      const headers = new Headers();
+      headers.append("set-cookie", "sid=1; Domain=upstream.example; Path=/");
+      headers.append("set-cookie", "theme=dark; Path=/");
+      return new Response("ok", { headers });
+    };
+
+    it("replaces the domain, and leaves cookies without one alone", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: withCookies, cookieDomain: "app.example" });
+
+      expect((await invoke(handle)).headers.getSetCookie()).toEqual([
+        "sid=1; Domain=app.example; Path=/",
+        "theme=dark; Path=/",
+      ]);
+    });
+
+    it("keeps the domain by default", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: withCookies });
+
+      expect((await invoke(handle)).headers.getSetCookie()[0]).toBe("sid=1; Domain=upstream.example; Path=/");
+    });
+
+    it("matches Domain in any case, and only the attribute", async () => {
+      const headers = { "set-cookie": "domain=keep; Path=/; domain=.upstream.example; Secure" };
+      const handle = handleProxy({
+        target: TARGET, fetch: async () => new Response("ok", { headers }), cookieDomain: false,
+      });
+
+      expect((await invoke(handle)).headers.getSetCookie()).toEqual(["domain=keep; Path=/; Secure"]);
+    });
+
+    it("removes the domain when false", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: withCookies, cookieDomain: false });
+
+      expect((await invoke(handle)).headers.getSetCookie()).toEqual(["sid=1; Path=/", "theme=dark; Path=/"]);
+    });
+  });
+
+  describe("redirect", () => {
+    it("sets the redirect mode of the outgoing request", async () => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target: TARGET, fetch: fakeFetch, redirect: "manual" }));
+
+      expect((fakeFetch.mock.calls[0][1] as Request).redirect).toBe("manual");
+    });
+  });
+
+  describe("forwardedHeaders", () => {
+    const spoofed = () =>
+      makeEvent("/api", "https://app.example", {
+        method: "POST",
+        body: "payload",
+        headers: { "x-forwarded-for": "1.1.1.1" },
+      });
+
+    it("overwrites the client's values and keeps method and body", async () => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target: TARGET, fetch: fakeFetch, forwardedHeaders: true }), spoofed());
+
+      const sent = fakeFetch.mock.calls[0][1] as Request;
+      expect(sent.headers.get("x-forwarded-for")).toBe("203.0.113.7");
+      expect(sent.headers.get("x-forwarded-host")).toBe("app.example");
+      expect(sent.headers.get("x-forwarded-proto")).toBe("https");
+      expect(sent.method).toBe("POST");
+      expect(await sent.text()).toBe("payload");
+    });
+
+    const forwardedIp = async (
+      forwardedHeaders: Parameters<typeof handleProxy>[0]["forwardedHeaders"],
+      headers: Record<string, string>,
+    ) => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(
+        handleProxy({ target: TARGET, fetch: fakeFetch, forwardedHeaders }),
+        makeEvent("/api", "https://app.example", { headers }),
+      );
+      return (fakeFetch.mock.calls[0][1] as Request).headers.get("x-forwarded-for");
+    };
+
+    it("reads the client IP from ipHeader", async () => {
+      const headers = { "cf-connecting-ip": "198.51.100.1", "x-forwarded-for": "1.1.1.1" };
+      expect(await forwardedIp({ ipHeader: "CF-Connecting-IP" }, headers)).toBe("198.51.100.1");
+    });
+
+    it("counts trustedProxies from the right of X-Forwarded-For", async () => {
+      const headers = { "x-forwarded-for": "1.1.1.1, 198.51.100.1, 10.0.0.2" };
+      expect(await forwardedIp({ trustedProxies: 1 }, headers)).toBe("10.0.0.2");
+      expect(await forwardedIp({ trustedProxies: 2 }, headers)).toBe("198.51.100.1");
+    });
+
+    it("falls back to getClientAddress() when the header is missing or too short", async () => {
+      expect(await forwardedIp({ ipHeader: "x-real-ip" }, {})).toBe("203.0.113.7");
+      expect(await forwardedIp({ trustedProxies: 1 }, {})).toBe("203.0.113.7");
+      expect(await forwardedIp({ trustedProxies: 2 }, { "x-forwarded-for": "1.1.1.1" })).toBe("203.0.113.7");
+    });
+
+    it("rejects settings that would trust the client", async () => {
+      for (const trustedProxies of [0, -1, 1.5, NaN]) {
+        await expect(forwardedIp({ trustedProxies }, {})).rejects.toThrow("trustedProxies");
+      }
+      await expect(forwardedIp({ ipHeader: "X-Forwarded-For" }, {})).rejects.toThrow("trustedProxies");
+    });
+  });
+
+  describe("timeout", () => {
+    const hangingFetch: typeof fetch = (_url, init) =>
+      new Promise((_, reject) => {
+        const { signal } = init as Request;
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+
+    it("throws 504 when the upstream does not respond in time", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 5 });
+
+      await expect(invoke(handle)).rejects.toSatisfy((err) => isHttpError(err, 504));
+    });
+
+    it("throws 504 even if a custom fetch ignores the abort signal", async () => {
+      const handle = handleProxy({ target: TARGET, fetch: () => new Promise(() => {}), timeout: 5 });
+
+      await expect(invoke(handle)).rejects.toSatisfy((err) => isHttpError(err, 504));
+    });
+
+    it("throws the Error returned by onError instead of 504", async () => {
+      const replacement = new Error("too slow");
+      const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 5, onError: () => replacement });
+
+      await expect(invoke(handle)).rejects.toBe(replacement);
+    });
+
+    it("keeps other errors as they are", async () => {
+      const boom = new Error("connection refused");
+      const handle = handleProxy({ target: TARGET, fetch: async () => { throw boom; }, timeout: 1000 });
+
+      await expect(invoke(handle)).rejects.toBe(boom);
+    });
+
+    it("does not turn a client disconnect into a 504", async () => {
+      const client = new AbortController();
+      const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 1000 });
+      const pending = invoke(handle, makeEvent("/api", "https://app.example", { signal: client.signal }));
+      setTimeout(() => client.abort(), 5);
+
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    });
+
+    it("lets onError recover from a timeout", async () => {
+      const onError = vi.fn(() => new Response("fallback", { status: 503 }));
+      const handle = handleProxy({ target: TARGET, fetch: hangingFetch, timeout: 5, onError });
+
+      expect((await invoke(handle)).status).toBe(503);
+      expect(onError).toHaveBeenCalledWith(
+        expect.objectContaining({ error: expect.objectContaining({ name: "TimeoutError" }) }),
+      );
+    });
+
+    it("does not abort once the response has started", async () => {
+      const fakeFetch = fakeFetchOk();
+      await invoke(handleProxy({ target: TARGET, fetch: fakeFetch, timeout: 5 }));
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect((fakeFetch.mock.calls[0][1] as Request).signal.aborted).toBe(false);
     });
   });
 
